@@ -44,6 +44,6 @@
 
     <ItemGroup>
         <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.131" />
-        <PackageReference Include="Soenneker.Blazor.Utils.ModuleImport" Version="11.0.1957" />
+        <PackageReference Include="Soenneker.Blazor.Utils.ModuleImport" Version="11.0.1958" />
     </ItemGroup>
 </Project>
