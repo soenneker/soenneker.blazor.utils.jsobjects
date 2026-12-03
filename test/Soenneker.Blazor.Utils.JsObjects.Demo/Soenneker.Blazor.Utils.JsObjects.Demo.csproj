@@ -20,8 +20,8 @@
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Soenneker.Quark.Suite" Version="11.0.1844" />
-        <PackageReference Include="Soenneker.Serilog.Sinks.Browser.Blazor" Version="11.0.471" />
+        <PackageReference Include="Soenneker.Quark.Suite" Version="11.0.1845" />
+        <PackageReference Include="Soenneker.Serilog.Sinks.Browser.Blazor" Version="11.0.472" />
     </ItemGroup>
 
     <ItemGroup>
