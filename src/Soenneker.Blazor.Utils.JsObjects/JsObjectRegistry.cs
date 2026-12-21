@@ -36,7 +36,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         ArgumentException.ThrowIfNullOrWhiteSpace(modulePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(exportName);
 
-        if (_modules.TryGetValue(modulePath, out ModuleObjects? module) && module.Objects.TryGetValue(exportName, out IJSObjectReference? reference))
+        if (_modules.TryGetValue(modulePath, out ModuleObjects? module) && module.TryGetValue(exportName, out IJSObjectReference? reference))
             return new ValueTask<IJSObjectReference>(reference);
 
         return GetCore(modulePath, exportName, cancellationToken);
@@ -65,17 +65,17 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
                     // A removal may have retired this generation while we waited.
                     if (module.Retired)
                         continue;
-                    if (module.Objects.TryGetValue(exportName, out IJSObjectReference? reference))
+                    if (module.TryGetValue(exportName, out IJSObjectReference? reference))
                         return reference;
 
                     IJSObjectReference imported = await _moduleImportUtil.GetContentModuleReference(modulePath, linked);
                     reference = await imported.InvokeAsync<IJSObjectReference>(exportName, linked);
-                    module.Objects[exportName] = reference;
+                    module.Add(exportName, reference);
                     return reference;
                 }
                 finally
                 {
-                    if (module.Objects.IsEmpty)
+                    if (module.IsEmpty)
                         RetireModule(modulePath, module);
                     module.Gate.Release();
                 }
@@ -96,7 +96,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         try
         {
             ObjectDisposedException.ThrowIf(_disposed.Value, this);
-            if (!module.Objects.TryRemove(exportName, out IJSObjectReference? reference))
+            if (!module.TryRemove(exportName, out IJSObjectReference? reference))
                 return false;
 
             await DisposeReference(reference);
@@ -104,7 +104,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         }
         finally
         {
-            if (module.Objects.IsEmpty)
+            if (module.IsEmpty)
                 RetireModule(modulePath, module);
             module.Gate.Release();
         }
@@ -178,7 +178,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         }
         finally
         {
-            if (module.Objects.IsEmpty)
+            if (module.IsEmpty)
                 RetireModule(modulePath, module);
             module.Gate.Release();
         }
@@ -206,7 +206,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
             {
                 try
                 {
-                    if (module.Objects.IsEmpty)
+                    if (module.IsEmpty)
                         RetireModule(modulePath, module);
                 }
                 finally
@@ -222,20 +222,37 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
     {
         bool anyRemoved = false;
         List<Exception>? exceptions = null;
-        foreach (KeyValuePair<string, IJSObjectReference> pair in module.Objects)
+        if (module.TakeFirst() is { } first)
         {
-            if (!module.Objects.TryRemove(pair.Key, out IJSObjectReference? reference))
-                continue;
             anyRemoved = true;
             try
             {
-                await DisposeReference(reference);
+                await DisposeReference(first.Reference);
             }
             catch (Exception exception)
             {
                 (exceptions ??= []).Add(exception);
             }
         }
+
+        if (module.Additional is { } others)
+        {
+            foreach (KeyValuePair<string, IJSObjectReference> pair in others)
+            {
+                if (!others.TryRemove(pair.Key, out IJSObjectReference? reference))
+                    continue;
+                anyRemoved = true;
+                try
+                {
+                    await DisposeReference(reference);
+                }
+                catch (Exception exception)
+                {
+                    (exceptions ??= []).Add(exception);
+                }
+            }
+        }
+
         if (exceptions is not null)
             throw new AggregateException("One or more JavaScript objects could not be disposed.", exceptions);
         return anyRemoved;
@@ -281,8 +298,10 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
 
         await CancelLifetime();
         List<Exception>? exceptions = null;
-        foreach (ModuleObjects module in _modules.Values)
+        // New modules cannot be added after disposal starts. Retired modules are already empty.
+        foreach (KeyValuePair<string, ModuleObjects> entry in _modules)
         {
+            ModuleObjects module = entry.Value;
             await module.Gate.WaitAsync();
             try
             {
