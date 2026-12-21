@@ -58,7 +58,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
                     module = _modules.GetOrAdd(modulePath, static _ => new ModuleObjects());
                 }
 
-                await EnterModule(modulePath, module, linked);
+                Releaser lease = await EnterModule(modulePath, module, linked);
                 try
                 {
                     ObjectDisposedException.ThrowIf(_disposed.Value, this);
@@ -77,7 +77,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
                 {
                     if (module.IsEmpty)
                         RetireModule(modulePath, module);
-                    module.Gate.Release();
+                    lease.Dispose();
                 }
             }
         }
@@ -92,7 +92,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         if (!_modules.TryGetValue(modulePath, out ModuleObjects? module))
             return false;
 
-        await module.Gate.WaitAsync();
+        Releaser lease = await module.Gate.Lock();
         try
         {
             ObjectDisposedException.ThrowIf(_disposed.Value, this);
@@ -106,7 +106,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         {
             if (module.IsEmpty)
                 RetireModule(modulePath, module);
-            module.Gate.Release();
+            lease.Dispose();
         }
     }
 
@@ -141,7 +141,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
             }
         }
 
-        await EnterModule(modulePath, module, cancellationToken);
+        Releaser lease = await EnterModule(modulePath, module, cancellationToken);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed.Value, this);
@@ -180,7 +180,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         {
             if (module.IsEmpty)
                 RetireModule(modulePath, module);
-            module.Gate.Release();
+            lease.Dispose();
         }
     }
 
@@ -192,17 +192,17 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         _modules.TryRemove(new KeyValuePair<string, ModuleObjects>(modulePath, module));
     }
 
-    private async ValueTask EnterModule(string modulePath, ModuleObjects module, CancellationToken cancellationToken)
+    private async ValueTask<Releaser> EnterModule(string modulePath, ModuleObjects module, CancellationToken cancellationToken)
     {
         try
         {
-            await module.Gate.WaitAsync(cancellationToken);
+            return await module.Gate.Lock(cancellationToken);
         }
         catch
         {
             // Cancellation can win just after an empty generation is registered.
             // If another operation owns its gate, that owner handles retirement.
-            if (await module.Gate.WaitAsync(0))
+            if (module.Gate.TryLock(out Releaser lease))
             {
                 try
                 {
@@ -211,7 +211,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
                 }
                 finally
                 {
-                    module.Gate.Release();
+                    lease.Dispose();
                 }
             }
             throw;
@@ -302,7 +302,7 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
         foreach (KeyValuePair<string, ModuleObjects> entry in _modules)
         {
             ModuleObjects module = entry.Value;
-            await module.Gate.WaitAsync();
+            Releaser lease = await module.Gate.Lock();
             try
             {
                 await RemoveObjectsCore(module);
@@ -313,9 +313,8 @@ public sealed class JsObjectRegistry : IJsObjectRegistry
             }
             finally
             {
-                // Waiters may still hold this gate; SemaphoreSlim has no native
-                // resource unless AvailableWaitHandle is used, so let it be collected.
-                module.Gate.Release();
+                // Release the lease so queued callers can observe disposal.
+                lease.Dispose();
             }
         }
         _modules.Clear();

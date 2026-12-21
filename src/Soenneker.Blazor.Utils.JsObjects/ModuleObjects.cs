@@ -1,7 +1,7 @@
 using Microsoft.JSInterop;
 using System;
 using System.Collections.Concurrent;
-using System.Threading;
+using Soenneker.Asyncs.Locks;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
@@ -10,7 +10,7 @@ namespace Soenneker.Blazor.Utils.JsObjects;
 internal sealed class ModuleObjects
 {
     internal bool Retired;
-    internal readonly SemaphoreSlim Gate = new(1, 1);
+    internal readonly AsyncLock Gate = new();
 
     // The module gate serializes writes. Readers need an atomic name/reference pair.
     private volatile ModuleExport? _first;

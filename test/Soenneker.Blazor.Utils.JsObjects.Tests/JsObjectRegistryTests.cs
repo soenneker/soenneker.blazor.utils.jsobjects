@@ -18,6 +18,34 @@ public sealed class JsObjectRegistryTests : HostedUnitTest
     }
 
     [Test]
+    public async Task Cancelled_waiter_does_not_retire_a_busy_module(CancellationToken cancellationToken)
+    {
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var module = new RegistryModuleStub { Pending = pending };
+        await using var registry = new JsObjectRegistry(module);
+        using var cancellation = new CancellationTokenSource();
+        ValueTask<IJSObjectReference> first = registry.Get("path", "a", cancellationToken);
+        ValueTask<IJSObjectReference> waiting = registry.Get("path", "b", cancellation.Token);
+        cancellation.Cancel();
+
+        try
+        {
+            await waiting;
+            throw new Exception("Expected the queued request to be cancelled.");
+        }
+        catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            pending.TrySetResult();
+        }
+
+        if (!ReferenceEquals(await first, await registry.Get("path", "a", cancellationToken)) || module.Imports != 1)
+            throw new Exception("The active export was lost after cancellation.");
+    }
+
+    [Test]
     public async Task Concurrent_reads_share_one_export(CancellationToken cancellationToken)
     {
         var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
